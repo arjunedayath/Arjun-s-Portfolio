@@ -955,6 +955,7 @@ dialog input:focus,dialog select:focus,dialog textarea:focus{
   position: absolute;
   width: min(1180px, 92vw);
   max-width: 1240px;
+  aspect-ratio: 16 / 9;
   /* Transform origin centered exactly at the camera lens: 44.2% X, 60.5% Y */
   transform-origin: 44.2% 60.5%;
   transform-style: preserve-3d;
@@ -966,9 +967,11 @@ dialog input:focus,dialog select:focus,dialog textarea:focus{
   justify-content: center;
 }
 .drone-img {
+  position: relative;
   width: 100%;
   height: auto;
   display: block;
+  z-index: 2;
   user-select: none;
   -webkit-user-drag: none;
   image-rendering: -webkit-optimize-contrast;
@@ -978,37 +981,48 @@ dialog input:focus,dialog select:focus,dialog textarea:focus{
   -webkit-backface-visibility: hidden;
   filter: drop-shadow(0 0 35px rgba(244, 63, 94, 0.45)) drop-shadow(0 25px 50px rgba(0, 0, 0, 0.95));
 }
+#dronePropCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+}
 .headlight-flare {
   position: absolute;
-  top: 48%;
-  width: 24px;
-  height: 24px;
+  width: 18px;
+  height: 12px;
   border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 0 15px #ffffff, 0 0 35px #f43f5e, 0 0 60px rgba(255, 42, 85, 0.8);
-  filter: blur(1px);
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 12px #ffffff, 0 0 26px rgba(244, 63, 94, 0.75);
+  filter: blur(2px);
+  transform: translate(-50%, -50%);
   pointer-events: none;
+  z-index: 3;
+  opacity: 0.45;
 }
-.headlight-flare.left { left: 40.5%; }
-.headlight-flare.right { right: 40.5%; }
+.headlight-flare.left { left: 38.8%; top: 48.5%; }
+.headlight-flare.right { left: 52.8%; top: 51.0%; }
 .motor-halo {
   position: absolute;
-  width: 52px;
+  width: 58px;
   height: 20px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 42, 85, 0.95) 0%, rgba(249, 115, 22, 0.5) 45%, transparent 75%);
-  filter: blur(3px);
-  box-shadow: 0 0 18px #f43f5e, 0 0 35px #ff2a55;
-  animation: motorThrust 0.12s infinite alternate;
+  background: radial-gradient(circle, rgba(255, 42, 85, 0.85) 0%, rgba(249, 115, 22, 0.4) 48%, transparent 75%);
+  filter: blur(4px);
+  box-shadow: 0 0 16px rgba(244, 63, 94, 0.8), 0 0 32px rgba(255, 42, 85, 0.6);
+  animation: motorThrust 0.14s infinite alternate;
+  z-index: 1;
 }
 @keyframes motorThrust {
-  0% { transform: scale(0.94); opacity: 0.85; }
-  100% { transform: scale(1.10); opacity: 1; }
+  0% { transform: translate(-50%, -50%) scale(0.94); opacity: 0.7; }
+  100% { transform: translate(-50%, -50%) scale(1.12); opacity: 0.95; }
 }
-.motor-halo.fl { left: 14%; top: 38%; }
-.motor-halo.fr { right: 14%; top: 38%; }
-.motor-halo.bl { left: 28%; top: 22%; transform: scale(0.65); }
-.motor-halo.br { right: 28%; top: 22%; transform: scale(0.65); }
+.motor-halo.fl { left: 21.3%; top: 43.2%; }
+.motor-halo.fr { left: 76.8%; top: 49.0%; }
+.motor-halo.bl { left: 36.5%; top: 23.0%; width: 40px; height: 14px; opacity: 0.65; }
+.motor-halo.br { left: 81.8%; top: 24.5%; width: 44px; height: 15px; opacity: 0.75; }
 </style>
 </head>
 <body>
@@ -1023,14 +1037,17 @@ dialog input:focus,dialog select:focus,dialog textarea:focus{
       <div class="headlight-flare left"></div>
       <div class="headlight-flare right"></div>
 
-      <!-- Glowing Motor Halos -->
+      <!-- Glowing Motor Halos aligned directly on motor rings -->
       <div class="motor-halo fl"></div>
       <div class="motor-halo fr"></div>
       <div class="motor-halo bl"></div>
       <div class="motor-halo br"></div>
 
-      <!-- Drone Cutout Image -->
+      <!-- Drone Cutout Image (blade-free hubs) -->
       <img src="drone_model.png" alt="Arjun Tactical Drone" class="drone-img" id="droneImg">
+
+      <!-- Real-Time 60fps 3D Perspective Spinning Propellers -->
+      <canvas id="dronePropCanvas" width="2048" height="1152"></canvas>
     </div>
   </div>
 </div>
@@ -1304,14 +1321,146 @@ dialog input:focus,dialog select:focus,dialog textarea:focus{
 (function initTacticalDrone() {
   const introEl = document.getElementById('droneIntro');
   const bgCanvas = document.getElementById('droneBgCanvas');
+  const propCanvas = document.getElementById('dronePropCanvas');
   const actor = document.getElementById('droneActor');
 
   if (!introEl || !bgCanvas || !actor) return;
 
   const ctx = bgCanvas.getContext('2d');
+  const pCtx = propCanvas ? propCanvas.getContext('2d') : null;
   let W = 0, H = 0;
   let animId = null;
   let isDone = false;
+
+  // Calibrated 2048x1152 rotor hubs with 3D perspective foreshortening & counter-rotation
+  const rotors = [
+    { cx: 436,  cy: 388, rx: 338, ry: 76,  tilt:  0.024, dir:  1, theta: 0.2, alpha: 1.00, rpmScale: 1.00 }, // Front-Left (CW)
+    { cx: 1572, cy: 448, rx: 364, ry: 84,  tilt: -0.024, dir: -1, theta: 1.3, alpha: 1.00, rpmScale: 1.02 }, // Front-Right (CCW)
+    { cx: 748,  cy: 214, rx: 224, ry: 44,  tilt:  0.018, dir: -1, theta: 2.4, alpha: 0.65, rpmScale: 0.97 }, // Rear-Left (CCW)
+    { cx: 1676, cy: 224, rx: 260, ry: 52,  tilt: -0.024, dir:  1, theta: 0.8, alpha: 0.82, rpmScale: 0.99 }  // Rear-Right (CW)
+  ];
+
+  function drawSpinningPropellers(dt, elapsed, thrustBoost) {
+    if (!pCtx) return;
+    pCtx.clearRect(0, 0, 2048, 1152);
+
+    const baseOmega = 25.0 + thrustBoost * 9.0;
+
+    for (let i = 0; i < rotors.length; i++) {
+      const r = rotors[i];
+      const rpmRipple = Math.sin(elapsed * 8.5 + i * 1.7) * 0.65;
+      r.theta += r.dir * (baseOmega * r.rpmScale + rpmRipple) * dt;
+
+      const R = r.rx;
+      const a = r.alpha;
+
+      pCtx.save();
+      pCtx.translate(r.cx, r.cy);
+      pCtx.rotate(r.tilt);
+      pCtx.scale(1, r.ry / r.rx);
+
+      // 1. Soft radial rotor wash, carbon motion veil & feathered red tip rim (no hard ring line)
+      const discGrad = pCtx.createRadialGradient(0, 0, R * 0.05, 0, 0, R * 1.01);
+      discGrad.addColorStop(0.00, `rgba(255, 42, 85, ${0.22 * a})`);
+      discGrad.addColorStop(0.22, `rgba(180, 40, 65, ${0.08 * a})`);
+      discGrad.addColorStop(0.55, `rgba(145, 155, 170, ${0.075 * a})`);
+      discGrad.addColorStop(0.84, `rgba(205, 215, 230, ${0.12 * a})`);
+      discGrad.addColorStop(0.92, `rgba(220, 226, 236, ${0.08 * a})`);
+      discGrad.addColorStop(0.955, `rgba(244, 63, 94, ${0.22 * a})`);
+      discGrad.addColorStop(0.985, `rgba(244, 63, 94, ${0.08 * a})`);
+      discGrad.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
+      pCtx.fillStyle = discGrad;
+      pCtx.beginPath();
+      pCtx.arc(0, 0, R * 1.01, 0, Math.PI * 2);
+      pCtx.fill();
+
+      // 2. Conical studio light specular bowtie reflection across disc
+      for (let w = 0; w < 2; w++) {
+        const wAngle = -0.68 + w * Math.PI;
+        const sheenGrad = pCtx.createRadialGradient(0, 0, R * 0.14, 0, 0, R * 0.96);
+        sheenGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0)');
+        sheenGrad.addColorStop(0.45, `rgba(255, 255, 255, ${0.095 * a})`);
+        sheenGrad.addColorStop(0.88, `rgba(255, 240, 245, ${0.065 * a})`);
+        sheenGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
+        pCtx.fillStyle = sheenGrad;
+        pCtx.beginPath();
+        pCtx.moveTo(0, 0);
+        pCtx.arc(0, 0, R * 0.96, wAngle - 0.36, wAngle + 0.36);
+        pCtx.closePath();
+        pCtx.fill();
+      }
+
+      // 3. Sweeping Motion-Blurred Carbon Blades (2 opposite blades with silky continuous shutter trails)
+      const SAMPLES = 20;
+      for (let b = 0; b < 2; b++) {
+        const leadAngle = r.theta + b * Math.PI;
+
+        for (let s = SAMPLES - 1; s >= 0; s--) {
+          const frac = s / SAMPLES;
+          const fade = Math.pow(1 - frac, 2.2);
+          const ang = leadAngle - r.dir * s * 0.048;
+
+          const frontBias = 0.85 + 0.22 * Math.max(0, Math.sin(ang));
+          const bladeAlpha = (0.21 * fade + 0.015) * a * frontBias;
+
+          pCtx.save();
+          pCtx.rotate(ang);
+
+          const bGrad = pCtx.createLinearGradient(R * 0.11, 0, R * 0.99, 0);
+          bGrad.addColorStop(0.00, `rgba(30, 32, 38, ${bladeAlpha * 0.8})`);
+          bGrad.addColorStop(0.28, `rgba(95, 102, 114, ${bladeAlpha * 0.95})`);
+          bGrad.addColorStop(0.75, `rgba(165, 175, 192, ${bladeAlpha})`);
+          bGrad.addColorStop(0.90, `rgba(220, 226, 236, ${bladeAlpha * 0.92})`);
+          bGrad.addColorStop(0.935, `rgba(255, 48, 88, ${Math.min(0.78, bladeAlpha * 1.55)})`);
+          bGrad.addColorStop(1.00, `rgba(244, 63, 94, ${Math.min(0.55, bladeAlpha * 1.15)})`);
+
+          pCtx.fillStyle = bGrad;
+          pCtx.beginPath();
+          pCtx.moveTo(R * 0.11, -R * 0.028);
+          pCtx.quadraticCurveTo(R * 0.48, -R * 0.105, R * 0.88, -R * 0.072);
+          pCtx.quadraticCurveTo(R * 0.985, -R * 0.042, R * 0.992, 0);
+          pCtx.quadraticCurveTo(R * 0.985,  R * 0.042, R * 0.88,  R * 0.072);
+          pCtx.quadraticCurveTo(R * 0.48,  R * 0.105, R * 0.11,  R * 0.028);
+          pCtx.closePath();
+          pCtx.fill();
+
+          if (s < 2) {
+            pCtx.strokeStyle = `rgba(255, 255, 255, ${(s === 0 ? 0.22 : 0.09) * a * frontBias})`;
+            pCtx.lineWidth = R * 0.010;
+            pCtx.beginPath();
+            pCtx.moveTo(R * 0.16, r.dir * R * 0.032);
+            pCtx.quadraticCurveTo(R * 0.52, r.dir * R * 0.095, R * 0.93, r.dir * R * 0.045);
+            pCtx.stroke();
+          }
+
+          pCtx.restore();
+        }
+
+        // 4. Tapered silky crimson tip streak arc chasing each blade tip (no hard step)
+        const TIP_STEPS = 7;
+        for (let k = 0; k < TIP_STEPS; k++) {
+          const segLen = 0.13;
+          const tAlpha = 0.44 * Math.pow(1 - k / TIP_STEPS, 1.9) * a;
+          const a0 = r.dir > 0 ? leadAngle - (k + 1) * segLen : leadAngle + k * segLen;
+          const a1 = r.dir > 0 ? leadAngle - k * segLen : leadAngle + (k + 1) * segLen;
+          pCtx.strokeStyle = `rgba(255, 42, 85, ${tAlpha})`;
+          pCtx.lineWidth = R * 0.032;
+          pCtx.beginPath();
+          pCtx.arc(0, 0, R * 0.962, a0, a1);
+          pCtx.stroke();
+        }
+      }
+
+      // 5. Central motor nut / hub anchor gleam
+      pCtx.strokeStyle = `rgba(255, 255, 255, ${0.14 * a})`;
+      pCtx.lineWidth = R * 0.012;
+      pCtx.beginPath();
+      pCtx.arc(0, 0, R * 0.078, 0, Math.PI * 2);
+      pCtx.stroke();
+
+      pCtx.restore();
+    }
+  }
 
   function resize() {
     W = bgCanvas.width = window.innerWidth;
@@ -1370,10 +1519,14 @@ dialog input:focus,dialog select:focus,dialog textarea:focus{
   let smoothPitch = 15;
 
   let startTime = null;
+  let lastFrameTime = null;
   const TOTAL_DURATION = 8.2; // ~8.2s total
 
   function render(time) {
     if (!startTime) startTime = time;
+    if (!lastFrameTime) lastFrameTime = time;
+    const dt = Math.min(0.05, Math.max(0.001, (time - lastFrameTime) / 1000));
+    lastFrameTime = time;
     const elapsed = (time - startTime) / 1000;
     const progress = Math.min(1, elapsed / TOTAL_DURATION);
 
@@ -1480,6 +1633,11 @@ dialog input:focus,dialog select:focus,dialog textarea:focus{
     if (progress > 0.88) {
       opacityVal = Math.max(0, 1 - (progress - 0.88) / 0.12);
     }
+
+    // Spin Propellers in real-time 3D perspective (thrust scales up during surge zoom)
+    const speedMag = Math.min(1, Math.hypot(vx, vy) * 0.08);
+    const surgeBoost = progress > 0.75 ? ((progress - 0.75) / 0.25) * 0.85 : 0;
+    drawSpinningPropellers(dt, elapsed, speedMag + surgeBoost);
 
     // Apply 3D Transform to Drone Actor
     actor.style.transform = `translate3d(${posX}px, ${posY}px, ${posZ}px) rotateX(${smoothPitch}deg) rotateY(${yaw}deg) rotateZ(${smoothRoll}deg) scale(${scaleVal})`;
